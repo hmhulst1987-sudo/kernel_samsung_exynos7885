@@ -97,6 +97,16 @@ jobs:
           s = s.replace('extern int ksu_handle_devpts(struct inode*);', '')
           s = re.sub(r'#ifdef CONFIG_KSU\s*\n\s*ksu_handle_devpts\(dentry->d_inode\);\s*\n#endif\s*\n', '', s, count=1)
           open(p, 'w').write(s)
+
+          # 6) tracing: upstream defaults TRACING_SUPPORT to y; this tree has default n,
+          #    which silently drops FTRACE/TRACING/BPF_EVENTS from the phone config.
+          p = 'kernel/trace/Kconfig'
+          s = open(p).read()
+          i = s.find('config TRACING_SUPPORT')
+          j = s.find('if TRACING_SUPPORT', i)
+          if i >= 0 and j > i and 'default n' in s[i:j]:
+              s = s[:i] + s[i:j].replace('default n', 'default y', 1) + s[j:]
+              open(p, 'w').write(s)
           PY
 
       - name: Configure kernel
