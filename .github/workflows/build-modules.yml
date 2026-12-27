@@ -1,0 +1,135 @@
+name: build-a40-modules
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout kernel source (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Pin KernelSU-Next to legacy 3ab98d0 (manual hooks, 4.4)
+        run: |
+          cd KernelSU-Next
+          git fetch --unshallow --tags origin 2>/dev/null || git fetch --tags origin
+          git fetch origin legacy
+          git checkout 3ab98d0d8ef5
+          echo "KernelSU-Next commits: $(git rev-list --count HEAD)"
+
+      - name: Install build packages
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            bc bison flex build-essential cpio zstd libssl-dev zip unzip curl xz-utils \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi \
+            device-tree-compiler
+
+      - name: Fetch Neutron Clang 24
+        run: |
+          mkdir -p "$RUNNER_TEMP/tc"
+          curl -sSL --retry 3 -o "$RUNNER_TEMP/nc.tar.zst" \
+            https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/06092026/neutron-clang-06092026.tar.zst
+          tar --zstd -xf "$RUNNER_TEMP/nc.tar.zst" -C "$RUNNER_TEMP/tc"
+          "$RUNNER_TEMP/tc/bin/clang" --version | head -1
+
+      - name: Apply source fixups for CI
+        run: |
+          python3 - <<'PY'
+          # 1) binderfs.c includes <linux/compiler_types.h>, which does not exist in this 4.4 tree.
+          import os
+          p = 'include/linux/compiler_types.h'
+          if not os.path.exists(p):
+              open(p, 'w').write(
+                  '#ifndef __LINUX_COMPILER_TYPES_H\n'
+                  '#define __LINUX_COMPILER_TYPES_H\n'
+                  '#include <linux/compiler.h>\n'
+                  '#endif\n')
+
+          # 2) tcp_v4_reqsk_send_ack passes sock_net(sk) to tcp_v4_send_ack(), which takes a sock
+          #    and resolves sock_net(sk) itself. Fix the argument (clang 24 errors on the type mismatch).
+          p = 'net/ipv4/tcp_ipv4.c'
+          s = open(p).read()
+          old = 'tcp_v4_send_ack(sock_net(sk), skb, seq,'
+          if old in s:
+              open(p, 'w').write(s.replace(old, 'tcp_v4_send_ack(sk, skb, seq,'))
+
+          # 3) KernelSU-Next (legacy) uses helpers that are newer than 4.4
+          p = 'include/linux/kernel.h'
+          s = open(p).read()
+          anchor = '#define IS_ALIGNED(x, a)\t\t(((x) & ((typeof(x))(a) - 1)) == 0)'
+          if 'ALIGN_DOWN' not in s and anchor in s:
+              add = ('\n#ifndef ALIGN_DOWN\n'
+                     '#define ALIGN_DOWN(x, a)\t\t__ALIGN_KERNEL((x) - ((a) - 1), (a))\n'
+                     '#endif\n'
+                     '#ifndef untagged_addr\n'
+                     '#define untagged_addr(addr)\t(addr)\n'
+                     '#endif')
+              s = s.replace(anchor, anchor + add, 1)
+              open(p, 'w').write(s)
+
+          # 4) Backported constants used by binderfs.c
+          p = 'include/uapi/linux/magic.h'
+          s = open(p).read()
+          if 'BINDERFS_SUPER_MAGIC' not in s:
+              i = s.rfind('#endif')
+              s = s[:i] + '#define BINDERFS_SUPER_MAGIC\t0x6c6f6f70\n\n' + s[i:]
+              open(p, 'w').write(s)
+          p = 'include/linux/fs.h'
+          s = open(p).read()
+          if 'SB_I_NODEV' not in s:
+              old = '#define SB_I_NOEXEC\t0x00000002\t/* Ignore executables on this fs */'
+              assert old in s
+              s = s.replace(old, old + '\n#define SB_I_NODEV\t0x00000004\t/* Ignore device nodes on this fs */')
+              open(p, 'w').write(s)
+
+          # 5) KernelSU-Next no longer defines ksu_handle_devpts (commented out there);
+          #    the stale call in devpts would fail to link.
+          import re
+          p = 'fs/devpts/inode.c'
+          s = open(p).read()
+          s = s.replace('extern int ksu_handle_devpts(struct inode*);', '')
+          s = re.sub(r'#ifdef CONFIG_KSU\s*\n\s*ksu_handle_devpts\(dentry->d_inode\);\s*\n#endif\s*\n', '', s, count=1)
+          open(p, 'w').write(s)
+          PY
+
+      - name: Configure kernel
+        run: |
+          mkdir -p out
+          cp ci/a40-modules.config out/.config
+          export PATH="$RUNNER_TEMP/tc/bin:$PATH"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/tc/lib"
+          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CLANG_TRIPLE=aarch64-linux-gnu-
+          make O=out ARCH=arm64 CC=clang HOSTCC=clang HOSTCXX=clang++ LD=ld.lld olddefconfig
+          echo "=== config differences after olddefconfig (ignoring comments) ==="
+          diff <(grep -vE '^#|^$' ci/a40-modules.config | sort) <(grep -vE '^#|^$' out/.config | sort) || true
+          grep -E '^CONFIG_(CFG80211|MAC80211|RFKILL|RT2800USB|RT2X00|BT|CAN|USB_F_HID|MODVERSIONS|LOCALVERSION)=' out/.config || true
+
+      - name: Build kernel image
+        run: |
+          export PATH="$RUNNER_TEMP/tc/bin:$PATH"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/tc/lib"
+          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CLANG_TRIPLE=aarch64-linux-gnu-
+          export ANDROID_MAJOR_VERSION=r KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=github-actions
+          make O=out -j"$(nproc)" ARCH=arm64 \
+            CC=clang HOSTCC=clang HOSTCXX=clang++ LD=ld.lld \
+            AR=llvm-ar NM=llvm-nm STRIP=llvm-strip OBJDUMP=llvm-objdump Image modules
+          ls -l out/vmlinux out/System.map out/Module.symvers
+          find out -name '*.ko' -printf '%8s %p\n' | sort -k2 | head -80
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a40-modules
+          retention-days: 14
+          path: |
+            out/**/*.ko
+            out/Module.symvers
+            out/System.map
