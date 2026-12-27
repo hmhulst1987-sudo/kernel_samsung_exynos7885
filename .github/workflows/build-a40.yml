@@ -14,11 +14,12 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Pin KernelSU-Next to v3.4.2 (matches ROM kernel)
+      - name: Pin KernelSU-Next to legacy 3ab98d0 (manual hooks, 4.4)
         run: |
           cd KernelSU-Next
           git fetch --unshallow --tags origin 2>/dev/null || git fetch --tags origin
-          git checkout 4c706b5938665866ebe16944a481a7b91e3396af
+          git fetch origin legacy
+          git checkout 3ab98d0d8ef5
           echo "KernelSU-Next commits: $(git rev-list --count HEAD)"
 
       - name: Install build packages
@@ -46,6 +47,16 @@ jobs:
             printf '#ifndef __LINUX_COMPILER_TYPES_H\n#define __LINUX_COMPILER_TYPES_H\n#include <linux/compiler.h>\n#endif\n' > include/linux/compiler_types.h
           fi
           python3 - <<'PY'
+          # tcp_v4_reqsk_send_ack passes sock_net(sk) to tcp_v4_send_ack(), which takes a sock
+          # and resolves sock_net(sk) itself. Fix the argument (clang 24 errors on the type mismatch).
+          python3 - <<'PY'
+          p = 'net/ipv4/tcp_ipv4.c'
+          s = open(p).read()
+          old = 'tcp_v4_send_ack(sock_net(sk), skb, seq,'
+          if old in s:
+              s = s.replace(old, 'tcp_v4_send_ack(sk, skb, seq,')
+              open(p, 'w').write(s)
+          PY
           # Add backported constants used by binderfs.c
           p = 'include/uapi/linux/magic.h'
           s = open(p).read()
