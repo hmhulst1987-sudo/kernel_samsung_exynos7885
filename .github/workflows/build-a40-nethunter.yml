@@ -67,6 +67,11 @@ jobs:
           ls -l arch/arm64/boot/Image System.map .config
           strings -a arch/arm64/boot/Image | grep -m1 'Linux version'
           sha256sum arch/arm64/boot/Image
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          cp arch/arm64/boot/Image "$GITHUB_WORKSPACE/artifacts/Image"
+          cp System.map "$GITHUB_WORKSPACE/artifacts/System.map"
+          cp .config "$GITHUB_WORKSPACE/artifacts/config.txt"
+          ls -l "$GITHUB_WORKSPACE/artifacts"
 
       - name: Upload artifacts
         if: always()
@@ -74,7 +79,4 @@ jobs:
         with:
           name: a40-nethunter-Image
           retention-days: 14
-          path: |
-            arch/arm64/boot/Image
-            System.map
-            .config
+          path: artifacts/*
