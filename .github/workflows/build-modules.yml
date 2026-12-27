@@ -97,6 +97,12 @@ jobs:
           s = s.replace('extern int ksu_handle_devpts(struct inode*);', '')
           s = re.sub(r'#ifdef CONFIG_KSU\s*\n\s*ksu_handle_devpts\(dentry->d_inode\);\s*\n#endif\s*\n', '', s, count=1)
           open(p, 'w').write(s)
+
+          # 6) mac80211 typo in this tree: IEEE80211_BAND_60GHZ does not exist; mainline uses NL80211_BAND_60GHZ
+          for p in ('net/mac80211/tx.c', 'net/mac80211/mlme.c'):
+              s = open(p).read()
+              s = s.replace('IEEE80211_BAND_60GHZ', 'NL80211_BAND_60GHZ')
+              open(p, 'w').write(s)
           PY
 
       - name: Configure kernel
