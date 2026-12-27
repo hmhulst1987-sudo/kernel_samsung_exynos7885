@@ -88,6 +88,15 @@ jobs:
               assert old in s
               s = s.replace(old, old + '\n#define SB_I_NODEV\t0x00000004\t/* Ignore device nodes on this fs */')
               open(p, 'w').write(s)
+
+          # 5) KernelSU-Next no longer defines ksu_handle_devpts (commented out there);
+          #    the stale call in devpts would fail to link.
+          import re
+          p = 'fs/devpts/inode.c'
+          s = open(p).read()
+          s = s.replace('extern int ksu_handle_devpts(struct inode*);', '')
+          s = re.sub(r'#ifdef CONFIG_KSU\s*\n\s*ksu_handle_devpts\(dentry->d_inode\);\s*\n#endif\s*\n', '', s, count=1)
+          open(p, 'w').write(s)
           PY
 
       - name: Configure kernel
