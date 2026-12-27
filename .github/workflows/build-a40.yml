@@ -38,6 +38,14 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/nc.tar.zst" -C "$RUNNER_TEMP/tc"
           "$RUNNER_TEMP/tc/bin/clang" --version | head -1
 
+      - name: Apply source fixups for CI
+        run: |
+          # binderfs.c includes <linux/compiler_types.h>, which does not exist in this 4.4 tree.
+          # Provide a thin wrapper over <linux/compiler.h> (same definitions).
+          if [ ! -f include/linux/compiler_types.h ]; then
+            printf '#ifndef __LINUX_COMPILER_TYPES_H\n#define __LINUX_COMPILER_TYPES_H\n#include <linux/compiler.h>\n#endif\n' > include/linux/compiler_types.h
+          fi
+
       - name: Configure kernel
         run: |
           mkdir -p out
