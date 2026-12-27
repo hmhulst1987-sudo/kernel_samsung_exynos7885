@@ -1,0 +1,28 @@
+name: dl-a40-rom
+
+on:
+  workflow_dispatch:
+
+jobs:
+  dl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Download ROM and TWRP from SourceForge
+        run: |
+          mkdir -p dl
+          curl -sSL --retry 5 --retry-delay 5 -o dl/lineage-19.1-20220819-UNOFFICIAL-a40.zip \
+            "https://sourceforge.net/projects/eurekaroms/files/Samsung/A40/S/lineage/lineage-19.1-20220819-UNOFFICIAL-a40.zip/download"
+          curl -sSL --retry 5 --retry-delay 5 -o dl/TWRP_3.6.2_11_Kevios12-a40-Unofficial.img \
+            "https://sourceforge.net/projects/eurekaroms/files/Recoveries/A40/TWRP/TWRP_3.6.2_11_Kevios12-a40-Unofficial.img/download"
+          ls -l dl
+          file dl/*
+          sha256sum dl/*
+          unzip -l dl/lineage-19.1-20220819-UNOFFICIAL-a40.zip | head -15
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: a40-rom
+          retention-days: 14
+          path: dl/*
