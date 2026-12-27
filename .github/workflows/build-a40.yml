@@ -41,23 +41,26 @@ jobs:
 
       - name: Apply source fixups for CI
         run: |
-          # binderfs.c includes <linux/compiler_types.h>, which does not exist in this 4.4 tree.
-          # Provide a thin wrapper over <linux/compiler.h> (same definitions).
-          if [ ! -f include/linux/compiler_types.h ]; then
-            printf '#ifndef __LINUX_COMPILER_TYPES_H\n#define __LINUX_COMPILER_TYPES_H\n#include <linux/compiler.h>\n#endif\n' > include/linux/compiler_types.h
-          fi
           python3 - <<'PY'
-          # tcp_v4_reqsk_send_ack passes sock_net(sk) to tcp_v4_send_ack(), which takes a sock
-          # and resolves sock_net(sk) itself. Fix the argument (clang 24 errors on the type mismatch).
-          python3 - <<'PY'
+          # 1) binderfs.c includes <linux/compiler_types.h>, which does not exist in this 4.4 tree.
+          import os
+          p = 'include/linux/compiler_types.h'
+          if not os.path.exists(p):
+              open(p, 'w').write(
+                  '#ifndef __LINUX_COMPILER_TYPES_H\n'
+                  '#define __LINUX_COMPILER_TYPES_H\n'
+                  '#include <linux/compiler.h>\n'
+                  '#endif\n')
+
+          # 2) tcp_v4_reqsk_send_ack passes sock_net(sk) to tcp_v4_send_ack(), which takes a sock
+          #    and resolves sock_net(sk) itself. Fix the argument (clang 24 errors on the type mismatch).
           p = 'net/ipv4/tcp_ipv4.c'
           s = open(p).read()
           old = 'tcp_v4_send_ack(sock_net(sk), skb, seq,'
           if old in s:
-              s = s.replace(old, 'tcp_v4_send_ack(sk, skb, seq,')
-              open(p, 'w').write(s)
-          PY
-          # Add backported constants used by binderfs.c
+              open(p, 'w').write(s.replace(old, 'tcp_v4_send_ack(sk, skb, seq,'))
+
+          # 3) Backported constants used by binderfs.c
           p = 'include/uapi/linux/magic.h'
           s = open(p).read()
           if 'BINDERFS_SUPER_MAGIC' not in s:
@@ -98,6 +101,7 @@ jobs:
           sha256sum out/arch/arm64/boot/Image
 
       - name: Upload artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: a40-stock-Image
