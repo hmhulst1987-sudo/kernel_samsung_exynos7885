@@ -1,0 +1,78 @@
+name: build-a40-nethunter
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout CI files
+        uses: actions/checkout@v4
+
+      - name: Fetch Eureka R15-Nethunter tree (tay737, patched) and KernelSU
+        run: |
+          git clone --depth 1 https://github.com/tay737/a20e-nethunter.git "$RUNNER_TEMP/tay"
+          git clone https://github.com/tiann/KernelSU "$RUNNER_TEMP/tay/kernel/KernelSU"
+          cd "$RUNNER_TEMP/tay/kernel/KernelSU"
+          git checkout 109442f8
+          cd "$RUNNER_TEMP/tay/kernel"
+          ln -sfn ../KernelSU/kernel drivers/kernelsu
+          ls -ld drivers/kernelsu KernelSU/kernel
+          echo "K=$RUNNER_TEMP/tay/kernel" >> "$GITHUB_ENV"
+          echo "TREE_VERSION=$(grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION)' Makefile | tr '\n' ' ')" >> "$GITHUB_ENV"
+
+      - name: Install build packages
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            bc bison flex build-essential cpio zstd libssl-dev zip unzip curl xz-utils \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi \
+            device-tree-compiler
+
+      - name: Fetch Neutron Clang 24
+        run: |
+          mkdir -p "$RUNNER_TEMP/tc"
+          curl -sSL --retry 3 -o "$RUNNER_TEMP/nc.tar.zst" \
+            https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/06092026/neutron-clang-06092026.tar.zst
+          tar --zstd -xf "$RUNNER_TEMP/nc.tar.zst" -C "$RUNNER_TEMP/tc"
+          "$RUNNER_TEMP/tc/bin/clang" --version | head -1
+
+      - name: Configure kernel (a40 defconfig + NetHunter options)
+        run: |
+          cd "$K"
+          cp "$GITHUB_WORKSPACE/ci/a40-nethunter.config" .config
+          export PATH="$RUNNER_TEMP/tc/bin:$PATH"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/tc/lib"
+          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CLANG_TRIPLE=aarch64-linux-gnu-
+          make ARCH=arm64 CC=clang HOSTCC=clang HOSTCXX=clang++ LD=ld.lld olddefconfig
+          echo "=== gekozen opties ==="
+          grep -E '^CONFIG_(KSU|OVERLAY_FS|BT|RFKILL|USB_F_HID|USB_CONFIGFS_F_HID|MAC80211|RT2800USB|CAN|USB_SERIAL|LTO_CLANG|MODVERSIONS)=' .config || true
+
+      - name: Build kernel Image
+        run: |
+          cd "$K"
+          export PATH="$RUNNER_TEMP/tc/bin:$PATH"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/tc/lib"
+          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CLANG_TRIPLE=aarch64-linux-gnu-
+          export ANDROID_MAJOR_VERSION=q KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=github-actions
+          make ARCH=arm64 -j"$(nproc)" \
+            CC=clang HOSTCC=clang HOSTCXX=clang++ LD=ld.lld \
+            AR=llvm-ar NM=llvm-nm STRIP=llvm-strip OBJDUMP=llvm-objdump \
+            Image
+          ls -l arch/arm64/boot/Image System.map .config
+          strings -a arch/arm64/boot/Image | grep -m1 'Linux version'
+          sha256sum arch/arm64/boot/Image
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a40-nethunter-Image
+          retention-days: 14
+          path: |
+            arch/arm64/boot/Image
+            System.map
+            .config
