@@ -60,7 +60,21 @@ jobs:
           if old in s:
               open(p, 'w').write(s.replace(old, 'tcp_v4_send_ack(sk, skb, seq,'))
 
-          # 3) Backported constants used by binderfs.c
+          # 3) KernelSU-Next (legacy) uses helpers that are newer than 4.4
+          p = 'include/linux/kernel.h'
+          s = open(p).read()
+          anchor = '#define IS_ALIGNED(x, a)\t\t(((x) & ((typeof(x))(a) - 1)) == 0)'
+          if 'ALIGN_DOWN' not in s and anchor in s:
+              add = ('\n#ifndef ALIGN_DOWN\n'
+                     '#define ALIGN_DOWN(x, a)\t\t__ALIGN_KERNEL((x) - ((a) - 1), (a))\n'
+                     '#endif\n'
+                     '#ifndef untagged_addr\n'
+                     '#define untagged_addr(addr)\t(addr)\n'
+                     '#endif')
+              s = s.replace(anchor, anchor + add, 1)
+              open(p, 'w').write(s)
+
+          # 4) Backported constants used by binderfs.c
           p = 'include/uapi/linux/magic.h'
           s = open(p).read()
           if 'BINDERFS_SUPER_MAGIC' not in s:
