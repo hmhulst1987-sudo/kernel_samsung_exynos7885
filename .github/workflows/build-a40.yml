@@ -14,6 +14,13 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      - name: Pin KernelSU-Next to v3.4.2 (matches ROM kernel)
+        run: |
+          cd KernelSU-Next
+          git fetch --unshallow --tags origin 2>/dev/null || git fetch --tags origin
+          git checkout 4c706b5938665866ebe16944a481a7b91e3396af
+          echo "KernelSU-Next commits: $(git rev-list --count HEAD)"
+
       - name: Install build packages
         run: |
           sudo apt-get update -qq
