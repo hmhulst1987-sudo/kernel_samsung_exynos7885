@@ -45,6 +45,22 @@ jobs:
           if [ ! -f include/linux/compiler_types.h ]; then
             printf '#ifndef __LINUX_COMPILER_TYPES_H\n#define __LINUX_COMPILER_TYPES_H\n#include <linux/compiler.h>\n#endif\n' > include/linux/compiler_types.h
           fi
+          python3 - <<'PY'
+          # Add backported constants used by binderfs.c
+          p = 'include/uapi/linux/magic.h'
+          s = open(p).read()
+          if 'BINDERFS_SUPER_MAGIC' not in s:
+              i = s.rfind('#endif')
+              s = s[:i] + '#define BINDERFS_SUPER_MAGIC\t0x6c6f6f70\n\n' + s[i:]
+              open(p, 'w').write(s)
+          p = 'include/linux/fs.h'
+          s = open(p).read()
+          if 'SB_I_NODEV' not in s:
+              old = '#define SB_I_NOEXEC\t0x00000002\t/* Ignore executables on this fs */'
+              assert old in s
+              s = s.replace(old, old + '\n#define SB_I_NODEV\t0x00000004\t/* Ignore device nodes on this fs */')
+              open(p, 'w').write(s)
+          PY
 
       - name: Configure kernel
         run: |
