@@ -20,6 +20,8 @@ jobs:
           cd "$RUNNER_TEMP/tay/kernel"
           ln -sfn ../KernelSU/kernel drivers/kernelsu
           ls -ld drivers/kernelsu KernelSU/kernel
+          patch -p1 < "$RUNNER_TEMP/tay/patches/0008-bluetooth-l2cap-hold-unless-zero.patch"
+          grep -n "l2cap_chan_hold_unless_zero" net/bluetooth/l2cap_core.c | head -3
           echo "K=$RUNNER_TEMP/tay/kernel" >> "$GITHUB_ENV"
           echo "TREE_VERSION=$(grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION)' Makefile | tr '\n' ' ')" >> "$GITHUB_ENV"
 
